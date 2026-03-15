@@ -1,0 +1,220 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const cors = require('cors');
+
+const app = express();
+app.use(cors());
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
+});
+
+const PORT = 3000;
+
+// Game state
+const state = {
+    buzzEnabled: false,
+  current: null, // { team, name, responderId, turnEndsAt, duration }
+    scores: { A: 0, B: 0 },
+  timerDuration: 10, // seconds
+};
+
+// Teams and members
+const teams = {
+  A: [], // Array of { id, name, socketId }
+  B: []
+};
+
+const clients = new Map(); // socketId -> { id, role, team, name }
+let nextId = 1;
+let turnTimer = null;
+
+function broadcast(event, data) {
+  io.emit(event, data);
+}
+
+function snapshot() {
+    return {
+        type: "STATE",
+        buzzEnabled: state.buzzEnabled,
+        current: state.current,
+        scores: state.scores,
+    timerDuration: state.timerDuration,
+    teams: {
+      A: teams.A.map(m => ({ id: m.id, name: m.name })),
+      B: teams.B.map(m => ({ id: m.id, name: m.name }))
+    },
+        serverTime: Date.now(),
+    };
+}
+
+function endTurn(reason) {
+  if (turnTimer) {
+    clearTimeout(turnTimer);
+    turnTimer = null;
+  }
+
+    state.current = null;
+    state.buzzEnabled = false;
+
+  broadcast("TURN_ENDED", { reason });
+  broadcast("STATE", snapshot());
+}
+
+function startTurn({ team, name, responderId }) {
+  const durationMs = state.timerDuration * 1000; // Convert seconds to milliseconds
+    const turnEndsAt = Date.now() + durationMs;
+
+  state.current = { team, name, responderId, turnEndsAt, duration: state.timerDuration };
+    state.buzzEnabled = false;
+
+  broadcast("TURN_STARTED", { current: state.current });
+  broadcast("STATE", snapshot());
+
+    if (turnTimer) clearTimeout(turnTimer);
+    turnTimer = setTimeout(() => endTurn("timeout"), durationMs);
+}
+
+io.on('connection', (socket) => {
+    const id = String(nextId++);
+  clients.set(socket.id, { id, role: "unknown", team: null, name: null });
+
+  socket.emit("HELLO", { id });
+  socket.emit("STATE", snapshot());
+
+  socket.on('disconnect', () => {
+    const me = clients.get(socket.id);
+    if (me) {
+      // Remove from team
+      if (me.team && teams[me.team]) {
+        teams[me.team] = teams[me.team].filter(m => m.id !== me.id);
+      }
+      
+      // If responder disconnects during turn => end it
+      if (state.current && state.current.responderId === me.id) {
+        endTurn("responder_disconnected");
+      }
+      
+      clients.delete(socket.id);
+      broadcast("STATE", snapshot());
+        }
+  });
+
+  socket.on('message', (msg) => {
+    const me = clients.get(socket.id);
+        if (!me) return;
+
+        // Register (manager/player)
+        if (msg.type === "REGISTER") {
+            me.role = msg.role === "manager" ? "manager" : "player";
+      
+      if (msg.role === "player") {
+            me.team = msg.team || null;
+            me.name = msg.name || null;
+        
+        // Add to team
+        if (me.team && (me.team === "A" || me.team === "B") && me.name) {
+          // Remove from old team if exists
+          if (teams.A) teams.A = teams.A.filter(m => m.id !== me.id);
+          if (teams.B) teams.B = teams.B.filter(m => m.id !== me.id);
+          
+          // Add to new team
+          teams[me.team].push({ id: me.id, name: me.name, socketId: socket.id });
+        }
+      }
+      
+      socket.emit("STATE", snapshot());
+      broadcast("STATE", snapshot());
+            return;
+        }
+
+        // Manager commands
+    if (msg.type === "MANAGER_CMD") {
+      console.log('Received MANAGER_CMD:', msg.cmd, 'Role:', me.role);
+      if (me.role !== "manager") {
+        console.log('Rejected: not a manager');
+        return;
+      }
+      
+            const cmd = msg.cmd;
+
+            if (cmd === "ENABLE_BUZZ") {
+        console.log('Enabling buzz, current state:', state.current);
+                if (!state.current) {
+                    state.buzzEnabled = true;
+          console.log('Buzz enabled!');
+          broadcast("BUZZ_ENABLED", {});
+          broadcast("STATE", snapshot());
+        } else {
+          console.log('Cannot enable buzz: turn in progress');
+                }
+                return;
+            }
+
+            if (cmd === "RESET_ROUND") {
+                endTurn("reset");
+                return;
+            }
+
+            if (cmd === "MARK_CORRECT") {
+                if (state.current) {
+                    const t = state.current.team;
+          if (t === "A" || t === "B") {
+            state.scores[t] += 1;
+          }
+                    endTurn("correct");
+                }
+                return;
+            }
+
+            if (cmd === "MARK_WRONG") {
+                if (state.current) endTurn("wrong");
+                return;
+            }
+
+            if (cmd === "SET_SCORE") {
+                const { team, value } = msg;
+                if ((team === "A" || team === "B") && Number.isFinite(value)) {
+                    state.scores[team] = Math.max(0, Math.floor(value));
+          broadcast("STATE", snapshot());
+        }
+        return;
+      }
+
+      if (cmd === "SET_TIMER") {
+        const { duration } = msg;
+        if (Number.isFinite(duration) && duration > 0 && duration <= 300) {
+          state.timerDuration = Math.floor(duration);
+          broadcast("STATE", snapshot());
+                }
+                return;
+            }
+
+            return;
+        }
+
+        // Player buzz
+        if (msg.type === "BUZZ" && me.role === "player") {
+            if (!state.buzzEnabled) return;
+            if (state.current) return; // already someone got it
+
+            const team = me.team;
+            const name = me.name;
+
+            if (!team || !name) return;
+            if (team !== "A" && team !== "B") return;
+
+            startTurn({ team, name, responderId: me.id });
+            return;
+        }
+    });
+});
+
+server.listen(PORT, () => {
+  console.log(`✅ WebSocket server running on http://localhost:${PORT}`);
+  console.log(`✅ Socket.io ready for connections`);
+});
