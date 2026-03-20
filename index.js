@@ -13,7 +13,7 @@ const io = new Server(server, {
   }
 });
 
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
 // Game state
 const state = {
@@ -21,6 +21,7 @@ const state = {
   current: null, // { team, name, responderId, turnEndsAt, duration }
     scores: { A: 0, B: 0 },
   timerDuration: 10, // seconds
+  teamNames: { A: "Team A", B: "Team B" },
 };
 
 // Teams and members
@@ -44,6 +45,7 @@ function snapshot() {
         current: state.current,
         scores: state.scores,
     timerDuration: state.timerDuration,
+    teamNames: { ...state.teamNames },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
       B: teams.B.map(m => ({ id: m.id, name: m.name }))
@@ -193,6 +195,16 @@ io.on('connection', (socket) => {
                 }
                 return;
             }
+
+      if (cmd === "SET_TEAM_NAME") {
+        const { team, name } = msg;
+        if (team !== "A" && team !== "B") return;
+        const trimmed = String(name ?? "").trim().slice(0, 40);
+        if (!trimmed) return;
+        state.teamNames[team] = trimmed;
+        broadcast("STATE", snapshot());
+        return;
+      }
 
             return;
         }
