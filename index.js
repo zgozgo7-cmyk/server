@@ -223,6 +223,21 @@ io.on('connection', (socket) => {
             startTurn({ team, name, responderId: me.id });
             return;
         }
+
+        // Opposing player takes the active buzz (wrong team buzzed first)
+        if (msg.type === "CLAIM_BUZZ" && me.role === "player") {
+            if (!state.current) return;
+
+            const team = me.team;
+            const name = me.name;
+            if (!team || !name) return;
+            if (team !== "A" && team !== "B") return;
+            // Only the other side can claim; not your own team's buzz
+            if (state.current.team === team) return;
+
+            startTurn({ team, name, responderId: me.id });
+            return;
+        }
     });
 });
 
