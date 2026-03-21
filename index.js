@@ -49,6 +49,8 @@ const state = {
   holdRemainingUses: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
   /** Hold pool size (denominator in UI); manager can change via SET_HOLD_POOL. */
   holdBudget: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
+  /** Per-player correct answers by team and name key. */
+  playerScores: { A: {}, B: {} },
 };
 
 // Teams and members
@@ -65,6 +67,30 @@ function broadcast(event, data) {
   io.emit(event, data);
 }
 
+function playerKey(name) {
+  return String(name ?? "").trim().toLowerCase();
+}
+
+function ensurePlayerScore(team, name) {
+  if (team !== "A" && team !== "B") return null;
+  const key = playerKey(name);
+  if (!key) return null;
+  if (!state.playerScores[team][key]) {
+    state.playerScores[team][key] = { name: String(name).trim(), correct: 0 };
+  } else {
+    // Keep latest casing from user input.
+    state.playerScores[team][key].name = String(name).trim();
+  }
+  return state.playerScores[team][key];
+}
+
+function playerScoresForTeam(team) {
+  return Object.values(state.playerScores[team]).sort((a, b) => {
+    if (b.correct !== a.correct) return b.correct - a.correct;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 function snapshot() {
     return {
         type: "STATE",
@@ -79,6 +105,10 @@ function snapshot() {
     holdArmed: { ...state.holdArmed },
     holdRemainingUses: { ...state.holdRemainingUses },
     holdBudget: { ...state.holdBudget },
+    playerScores: {
+      A: playerScoresForTeam("A"),
+      B: playerScoresForTeam("B"),
+    },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
       B: teams.B.map(m => ({ id: m.id, name: m.name }))
@@ -163,6 +193,7 @@ io.on('connection', (socket) => {
           
           // Add to new team
           teams[me.team].push({ id: me.id, name: me.name, socketId: socket.id });
+          ensurePlayerScore(me.team, me.name);
         }
       }
       
@@ -214,6 +245,9 @@ io.on('connection', (socket) => {
                     const t = state.current.team;
           if (t === "A" || t === "B") {
             state.scores[t] += 1;
+            ensurePlayerScore(t, state.current.name);
+            const ps = state.playerScores[t][playerKey(state.current.name)];
+            if (ps) ps.correct += 1;
           }
                     endTurn("correct");
                 }
@@ -274,6 +308,29 @@ io.on('connection', (socket) => {
         // Reset hold flags for the whole team; hold will be armed again only if manager/player presses HOLD.
         state.holdUntil[team] = 0;
         state.holdArmed[team] = false;
+        broadcast("STATE", snapshot());
+        return;
+      }
+
+      if (cmd === "ADJUST_PLAYER_SCORE") {
+        const { team, name, delta } = msg;
+        if (team !== "A" && team !== "B") return;
+        const trimmed = String(name ?? "").trim();
+        if (!trimmed) return;
+        if (!Number.isFinite(delta)) return;
+        const d = Math.trunc(delta);
+        if (d === 0) return;
+
+        const ps = ensurePlayerScore(team, trimmed);
+        if (!ps) return;
+
+        // Clamp so neither player nor team score goes below zero.
+        const maxNegative = -Math.min(ps.correct, state.scores[team]);
+        const appliedDelta = d < 0 ? Math.max(d, maxNegative) : d;
+        if (appliedDelta === 0) return;
+
+        ps.correct += appliedDelta;
+        state.scores[team] = Math.max(0, state.scores[team] + appliedDelta);
         broadcast("STATE", snapshot());
         return;
       }
