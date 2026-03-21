@@ -24,6 +24,10 @@ const STEALS_PER_TEAM = 3;
 /** Max steal pool size manager can set (per team). */
 const MAX_STEAL_POOL = 99;
 
+/** Hold: trailing team can use once per 10 seconds, 2 times per session. */
+const HOLD_SECONDS = 10;
+const HOLD_USES_PER_TEAM = 2;
+
 // Game state
 const state = {
     buzzEnabled: false,
@@ -34,6 +38,10 @@ const state = {
   /** Pool size (denominator in UI); manager can change via SET_STEAL_POOL. */
   stealsBudget: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
   stealsRemaining: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
+  /** When hold is active for a team, they cannot BUZZ/CLAIM_BUZZ until this timestamp. */
+  holdUntil: { A: 0, B: 0 },
+  /** Hold uses remaining per team (shared by all players on that team). */
+  holdRemainingUses: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
 };
 
 // Teams and members
@@ -60,6 +68,8 @@ function snapshot() {
     teamNames: { ...state.teamNames },
     stealsBudget: { ...state.stealsBudget },
     stealsRemaining: { ...state.stealsRemaining },
+    holdUntil: { ...state.holdUntil },
+    holdRemainingUses: { ...state.holdRemainingUses },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
       B: teams.B.map(m => ({ id: m.id, name: m.name }))
@@ -249,7 +259,36 @@ io.on('connection', (socket) => {
             if (!team || !name) return;
             if (team !== "A" && team !== "B") return;
 
+            // Hold blocks the team from answering for HOLD_SECONDS.
+            if (state.holdUntil[team] && Date.now() < state.holdUntil[team]) return;
+
             startTurn({ team, name, responderId: me.id });
+            return;
+        }
+
+        // Hold: trailing team blocks the other team from answering for 10 seconds
+        if (msg.type === "HOLD" && me.role === "player") {
+            if (!state.buzzEnabled) return;
+            if (state.current) return; // only when waiting for buzz
+
+            const team = me.team;
+            if (!team || (team !== "A" && team !== "B")) return;
+
+            const otherTeam = team === "A" ? "B" : "A";
+
+            // Only allowed for the trailing team (behind with fewer points)
+            if (state.scores[team] >= state.scores[otherTeam]) return;
+
+            // Must have holds remaining
+            if (state.holdRemainingUses[team] <= 0) return;
+
+            // Must not already be holding the opponent
+            if (state.holdUntil[otherTeam] && Date.now() < state.holdUntil[otherTeam]) return;
+
+            state.holdRemainingUses[team] -= 1;
+            state.holdUntil[otherTeam] = Date.now() + HOLD_SECONDS * 1000;
+
+            broadcast("STATE", snapshot());
             return;
         }
 
@@ -263,6 +302,9 @@ io.on('connection', (socket) => {
             if (team !== "A" && team !== "B") return;
             // Only the other side can claim; not your own team's buzz
             if (state.current.team === team) return;
+
+            // Hold blocks the team from answering (including claiming) until timer ends
+            if (state.holdUntil[team] && Date.now() < state.holdUntil[team]) return;
 
             if (state.stealsRemaining[team] <= 0) return;
 
