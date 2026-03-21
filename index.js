@@ -15,6 +15,12 @@ const io = new Server(server, {
 
 const PORT = process.env.PORT || 3000;
 
+/** Answer timer when a player claims the buzz (opposite team had buzzed). */
+const CLAIM_BUZZ_ANSWER_SECONDS = 13;
+
+/** Steals (CLAIM_BUZZ) per team for the whole session; shared by all players on that team. */
+const STEALS_PER_TEAM = 3;
+
 // Game state
 const state = {
     buzzEnabled: false,
@@ -22,6 +28,7 @@ const state = {
     scores: { A: 0, B: 0 },
   timerDuration: 10, // seconds
   teamNames: { A: "Team A", B: "Team B" },
+  stealsRemaining: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
 };
 
 // Teams and members
@@ -46,6 +53,7 @@ function snapshot() {
         scores: state.scores,
     timerDuration: state.timerDuration,
     teamNames: { ...state.teamNames },
+    stealsRemaining: { ...state.stealsRemaining },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
       B: teams.B.map(m => ({ id: m.id, name: m.name }))
@@ -67,11 +75,15 @@ function endTurn(reason) {
   broadcast("STATE", snapshot());
 }
 
-function startTurn({ team, name, responderId }) {
-  const durationMs = state.timerDuration * 1000; // Convert seconds to milliseconds
+function startTurn({ team, name, responderId, answerSeconds }) {
+  const seconds =
+    Number.isFinite(answerSeconds) && answerSeconds > 0 && answerSeconds <= 300
+      ? Math.floor(answerSeconds)
+      : state.timerDuration;
+  const durationMs = seconds * 1000;
     const turnEndsAt = Date.now() + durationMs;
 
-  state.current = { team, name, responderId, turnEndsAt, duration: state.timerDuration };
+  state.current = { team, name, responderId, turnEndsAt, duration: seconds };
     state.buzzEnabled = false;
 
   broadcast("TURN_STARTED", { current: state.current });
@@ -235,7 +247,7 @@ io.on('connection', (socket) => {
             // Only the other side can claim; not your own team's buzz
             if (state.current.team === team) return;
 
-            startTurn({ team, name, responderId: me.id });
+            startTurn({ team, name, responderId: me.id, answerSeconds: CLAIM_BUZZ_ANSWER_SECONDS });
             return;
         }
     });
