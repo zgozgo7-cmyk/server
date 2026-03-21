@@ -130,6 +130,32 @@ function endTurn(reason) {
   broadcast("STATE", snapshot());
 }
 
+function resetAllSettingsAndScores() {
+  if (turnTimer) {
+    clearTimeout(turnTimer);
+    turnTimer = null;
+  }
+
+  state.current = null;
+  state.buzzEnabled = false;
+
+  state.scores = { A: 0, B: 0 };
+  state.teamNames = { A: "Team A", B: "Team B" };
+  state.timerDuration = 10;
+
+  state.stealsBudget = { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM };
+  state.stealsRemaining = { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM };
+
+  state.holdBudget = { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM };
+  state.holdRemainingUses = { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM };
+  state.holdUntil = { A: 0, B: 0 };
+  state.holdArmed = { A: false, B: false };
+
+  state.playerScores = { A: {}, B: {} };
+
+  broadcast("STATE", snapshot());
+}
+
 function startTurn({ team, name, responderId, answerSeconds }) {
   const seconds =
     Number.isFinite(answerSeconds) && answerSeconds > 0 && answerSeconds <= 300
@@ -332,6 +358,11 @@ io.on('connection', (socket) => {
         ps.correct += appliedDelta;
         state.scores[team] = Math.max(0, state.scores[team] + appliedDelta);
         broadcast("STATE", snapshot());
+        return;
+      }
+
+      if (cmd === "RESET_ALL_SETTINGS") {
+        resetAllSettingsAndScores();
         return;
       }
 
