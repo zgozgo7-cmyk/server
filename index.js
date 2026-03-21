@@ -21,6 +21,9 @@ const CLAIM_BUZZ_ANSWER_SECONDS = 13;
 /** Steals (CLAIM_BUZZ) per team for the whole session; shared by all players on that team. */
 const STEALS_PER_TEAM = 3;
 
+/** Max steal pool size manager can set (per team). */
+const MAX_STEAL_POOL = 99;
+
 // Game state
 const state = {
     buzzEnabled: false,
@@ -28,6 +31,8 @@ const state = {
     scores: { A: 0, B: 0 },
   timerDuration: 10, // seconds
   teamNames: { A: "Team A", B: "Team B" },
+  /** Pool size (denominator in UI); manager can change via SET_STEAL_POOL. */
+  stealsBudget: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
   stealsRemaining: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
 };
 
@@ -53,6 +58,7 @@ function snapshot() {
         scores: state.scores,
     timerDuration: state.timerDuration,
     teamNames: { ...state.teamNames },
+    stealsBudget: { ...state.stealsBudget },
     stealsRemaining: { ...state.stealsRemaining },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
@@ -214,6 +220,17 @@ io.on('connection', (socket) => {
         const trimmed = String(name ?? "").trim().slice(0, 40);
         if (!trimmed) return;
         state.teamNames[team] = trimmed;
+        broadcast("STATE", snapshot());
+        return;
+      }
+
+      if (cmd === "SET_STEAL_POOL") {
+        const { team, pool } = msg;
+        if (team !== "A" && team !== "B") return;
+        const p = Math.max(0, Math.min(MAX_STEAL_POOL, Math.floor(Number(pool))));
+        if (!Number.isFinite(p)) return;
+        state.stealsBudget[team] = p;
+        state.stealsRemaining[team] = p;
         broadcast("STATE", snapshot());
         return;
       }
