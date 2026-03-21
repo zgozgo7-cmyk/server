@@ -139,20 +139,30 @@ function resetAllSettingsAndScores() {
   state.current = null;
   state.buzzEnabled = false;
 
-  state.scores = { A: 0, B: 0 };
-  state.teamNames = { A: "Team A", B: "Team B" };
+  state.scores.A = 0;
+  state.scores.B = 0;
+  state.teamNames.A = "Team A";
+  state.teamNames.B = "Team B";
   state.timerDuration = 10;
 
-  state.stealsBudget = { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM };
-  state.stealsRemaining = { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM };
+  state.stealsBudget.A = STEALS_PER_TEAM;
+  state.stealsBudget.B = STEALS_PER_TEAM;
+  state.stealsRemaining.A = STEALS_PER_TEAM;
+  state.stealsRemaining.B = STEALS_PER_TEAM;
 
-  state.holdBudget = { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM };
-  state.holdRemainingUses = { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM };
-  state.holdUntil = { A: 0, B: 0 };
-  state.holdArmed = { A: false, B: false };
+  state.holdBudget.A = HOLD_USES_PER_TEAM;
+  state.holdBudget.B = HOLD_USES_PER_TEAM;
+  state.holdRemainingUses.A = HOLD_USES_PER_TEAM;
+  state.holdRemainingUses.B = HOLD_USES_PER_TEAM;
+  state.holdUntil.A = 0;
+  state.holdUntil.B = 0;
+  state.holdArmed.A = false;
+  state.holdArmed.B = false;
 
-  state.playerScores = { A: {}, B: {} };
+  state.playerScores.A = {};
+  state.playerScores.B = {};
 
+  broadcast("TURN_ENDED", { reason: "reset_all_settings" });
   broadcast("STATE", snapshot());
 }
 
@@ -423,6 +433,12 @@ io.on('connection', (socket) => {
               state.holdUntil[otherTeam] = 0;
             }
 
+            broadcast("HOLD_USED", {
+              byTeam: team,
+              blockedTeam: otherTeam,
+              byName: me.name,
+              duration: HOLD_SECONDS,
+            });
             broadcast("STATE", snapshot());
             return;
         }
@@ -445,6 +461,11 @@ io.on('connection', (socket) => {
 
             state.stealsRemaining[team] -= 1;
 
+            broadcast("STEAL_USED", {
+              team,
+              name,
+              stealsLeft: state.stealsRemaining[team],
+            });
             startTurn({ team, name, responderId: me.id, answerSeconds: CLAIM_BUZZ_ANSWER_SECONDS });
             return;
         }
