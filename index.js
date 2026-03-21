@@ -247,6 +247,10 @@ io.on('connection', (socket) => {
             // Only the other side can claim; not your own team's buzz
             if (state.current.team === team) return;
 
+            if (state.stealsRemaining[team] <= 0) return;
+
+            state.stealsRemaining[team] -= 1;
+
             startTurn({ team, name, responderId: me.id, answerSeconds: CLAIM_BUZZ_ANSWER_SECONDS });
             return;
         }
