@@ -40,6 +40,8 @@ const state = {
   stealsRemaining: { A: STEALS_PER_TEAM, B: STEALS_PER_TEAM },
   /** When hold is active for a team, they cannot BUZZ/CLAIM_BUZZ until this timestamp. */
   holdUntil: { A: 0, B: 0 },
+  /** Hold pressed before buzz enabled: apply when ENABLE_BUZZ happens. */
+  holdArmed: { A: false, B: false },
   /** Hold uses remaining per team (shared by all players on that team). */
   holdRemainingUses: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
 };
@@ -69,6 +71,7 @@ function snapshot() {
     stealsBudget: { ...state.stealsBudget },
     stealsRemaining: { ...state.stealsRemaining },
     holdUntil: { ...state.holdUntil },
+    holdArmed: { ...state.holdArmed },
     holdRemainingUses: { ...state.holdRemainingUses },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
@@ -177,6 +180,16 @@ io.on('connection', (socket) => {
                 if (!state.current) {
                     state.buzzEnabled = true;
           console.log('Buzz enabled!');
+
+          // If a team used HOLD while buzz was disabled, arm it now and start the 10s timer.
+          const now = Date.now();
+          ['A', 'B'].forEach((t) => {
+            if (state.holdArmed[t]) {
+              state.holdUntil[t] = now + HOLD_SECONDS * 1000;
+              state.holdArmed[t] = false;
+            }
+          });
+
           broadcast("BUZZ_ENABLED", {});
           broadcast("STATE", snapshot());
         } else {
@@ -266,7 +279,7 @@ io.on('connection', (socket) => {
             return;
         }
 
-        // Hold: trailing team blocks the other team from answering for 10 seconds
+        // Hold: trailing team prevents the other team from answering (10s)
         if (msg.type === "HOLD" && me.role === "player") {
             if (state.current) return; // only when waiting for buzz
 
@@ -281,11 +294,26 @@ io.on('connection', (socket) => {
             // Must have holds remaining
             if (state.holdRemainingUses[team] <= 0) return;
 
-            // Must not already be holding the opponent
-            if (state.holdUntil[otherTeam] && Date.now() < state.holdUntil[otherTeam]) return;
+            const now = Date.now();
+
+            // Team cannot HOLD if it is already being held (armed or active).
+            if (state.holdArmed[team]) return;
+            if (state.holdUntil[team] && now < state.holdUntil[team]) return;
+
+            // Opponent cannot be already held (armed or active).
+            if (state.holdArmed[otherTeam]) return;
+            if (state.holdUntil[otherTeam] && now < state.holdUntil[otherTeam]) return;
 
             state.holdRemainingUses[team] -= 1;
-            state.holdUntil[otherTeam] = Date.now() + HOLD_SECONDS * 1000;
+
+            // If buzz is already enabled, start the 10s lock immediately.
+            // Otherwise, arm it and start when ENABLE_BUZZ happens.
+            if (state.buzzEnabled) {
+              state.holdUntil[otherTeam] = now + HOLD_SECONDS * 1000;
+            } else {
+              state.holdArmed[otherTeam] = true;
+              state.holdUntil[otherTeam] = 0;
+            }
 
             broadcast("STATE", snapshot());
             return;
