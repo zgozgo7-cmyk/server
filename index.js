@@ -28,6 +28,9 @@ const MAX_STEAL_POOL = 99;
 const HOLD_SECONDS = 10;
 const HOLD_USES_PER_TEAM = 2;
 
+/** Max hold pool size manager can set (per team). */
+const MAX_HOLD_POOL = 99;
+
 // Game state
 const state = {
     buzzEnabled: false,
@@ -44,6 +47,8 @@ const state = {
   holdArmed: { A: false, B: false },
   /** Hold uses remaining per team (shared by all players on that team). */
   holdRemainingUses: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
+  /** Hold pool size (denominator in UI); manager can change via SET_HOLD_POOL. */
+  holdBudget: { A: HOLD_USES_PER_TEAM, B: HOLD_USES_PER_TEAM },
 };
 
 // Teams and members
@@ -73,6 +78,7 @@ function snapshot() {
     holdUntil: { ...state.holdUntil },
     holdArmed: { ...state.holdArmed },
     holdRemainingUses: { ...state.holdRemainingUses },
+    holdBudget: { ...state.holdBudget },
     teams: {
       A: teams.A.map(m => ({ id: m.id, name: m.name })),
       B: teams.B.map(m => ({ id: m.id, name: m.name }))
@@ -254,6 +260,20 @@ io.on('connection', (socket) => {
         if (!Number.isFinite(p)) return;
         state.stealsBudget[team] = p;
         state.stealsRemaining[team] = p;
+        broadcast("STATE", snapshot());
+        return;
+      }
+
+      if (cmd === "SET_HOLD_POOL") {
+        const { team, pool } = msg;
+        if (team !== "A" && team !== "B") return;
+        const p = Math.max(0, Math.min(MAX_HOLD_POOL, Math.floor(Number(pool))));
+        if (!Number.isFinite(p)) return;
+        state.holdBudget[team] = p;
+        state.holdRemainingUses[team] = p;
+        // Reset hold flags for the whole team; hold will be armed again only if manager/player presses HOLD.
+        state.holdUntil[team] = 0;
+        state.holdArmed[team] = false;
         broadcast("STATE", snapshot());
         return;
       }
