@@ -268,7 +268,6 @@ io.on('connection', (socket) => {
 
         // Hold: trailing team blocks the other team from answering for 10 seconds
         if (msg.type === "HOLD" && me.role === "player") {
-            if (!state.buzzEnabled) return;
             if (state.current) return; // only when waiting for buzz
 
             const team = me.team;
